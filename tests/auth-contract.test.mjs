@@ -1,0 +1,6 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync as read} from 'node:fs';
+const file=p=>read(new URL('../'+p,import.meta.url),'utf8');
+test('protected layouts invoke authorization',()=>{assert.match(file('app/dashboard/layout.tsx'),/await requireStudent/);assert.match(file('app/admin/layout.tsx'),/await requireAdmin/);assert.match(file('lib/auth.ts'),/email_confirmed_at/);});
+test('auth operations and callback',()=>{for(const fn of ['signUp','signInWithPassword','signOut','resetPasswordForEmail','updateUser'])assert.ok(file('app/auth/actions.ts').includes(fn));assert.match(file('app/auth/callback/route.ts'),/exchangeCodeForSession/);});
+test('draft RLS and verified domain derived in database',()=>{const s=file('supabase/migrations/006_auth_onboarding.sql');assert.match(s,/with check\(user_id=auth.uid\(\)\)/);assert.match(s,/email_confirmed_at is not null/);assert.match(s,/unnest\(c.email_domains\)/);});
+test('onboarding validates all steps before RPC',()=>{const s=file('app/onboarding/actions.ts');for(const schema of ['personal','selections','meetup'])assert.ok(s.includes(schema+'.safeParse'));assert.match(s,/save_onboarding/);assert.match(s,/onboarding_drafts/);assert.match(s,/5\*1024\*1024/);});

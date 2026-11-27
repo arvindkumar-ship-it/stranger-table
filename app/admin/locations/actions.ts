@@ -1,0 +1,3 @@
+'use server';
+import {requireAdmin} from '@/lib/auth';import {z} from 'zod';import {redirect} from 'next/navigation';import {revalidatePath} from 'next/cache';
+export async function saveLocation(form:FormData){const {db}=await requireAdmin();const v=z.object({id:z.union([z.literal(''),z.string().uuid()]),name:z.string().trim().min(2).max(100),description:z.string().trim().max(500)}).safeParse(Object.fromEntries(form));if(!v.success)redirect('/admin/locations?error=1');const {id,name,description}=v.data;const {error}=await db.rpc('admin_save_location',{p_id:id||null,p_name:name,p_description:description,p_active:form.get('active')==='on'});revalidatePath('/admin/locations');redirect('/admin/locations?'+(error?'error=1':'saved=1'));}

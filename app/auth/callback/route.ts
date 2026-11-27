@@ -1,0 +1,4 @@
+import {NextRequest,NextResponse} from 'next/server';
+import {supabase} from '@/lib/supabase/server';
+import type {EmailOtpType} from '@supabase/supabase-js';
+export async function GET(req:NextRequest){const db=await supabase();const code=req.nextUrl.searchParams.get('code');const hash=req.nextUrl.searchParams.get('token_hash');const type=req.nextUrl.searchParams.get('type');const recovery=type==='recovery'||req.nextUrl.searchParams.get('next')==='/reset-password';const result=code?await db.auth.exchangeCodeForSession(code):hash&&type&&['email','signup','recovery'].includes(type)?await db.auth.verifyOtp({token_hash:hash,type:type as EmailOtpType}):null;const path=result&&!result.error?(recovery?'/reset-password':'/dashboard'):'/login?error=Verification+link+invalid+or+expired';return NextResponse.redirect(new URL(path,req.url));}
