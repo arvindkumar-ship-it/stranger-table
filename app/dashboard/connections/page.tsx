@@ -1,20 +1,13 @@
 import Link from 'next/link';
-import { z } from 'zod';
 import { requireStudent } from '@/lib/auth';
+import { read } from '@/lib/store/db';
+import { myConnections } from '@/lib/store/core';
 import { TableButton } from '@/components/match-card';
 import { inviteAgain, saveContact } from './actions';
 
-const rows = z.array(z.object({
-  id: z.string().uuid(), student_id: z.string().uuid(), display_name: z.string(),
-  department: z.string(), academic_year: z.number(), my_contact: z.string().nullable(),
-  shared_contact: z.string().nullable()
-}));
-
 export default async function Connections({searchParams}: {searchParams: Promise<{error?: string; saved?: string}>}) {
-  const {db} = await requireStudent();
-  const {data, error} = await db.rpc('my_connections');
-  if (error) throw new Error('Unable to load connections');
-  const connections = rows.parse(data);
+  const {profile} = await requireStudent();
+  const connections = read(d => myConnections(d, profile.id));
   const query = await searchParams;
   return <>
     <header className="dash-heading"><p className="eyebrow">The second table</p><h1>Connections.</h1></header>
@@ -23,6 +16,7 @@ export default async function Connections({searchParams}: {searchParams: Promise
     {!connections.length && <section className="dash-card"><h2>No mutual connections yet</h2><p>After a completed meetup, open its details and choose whether to stay connected. When both of you say yes, you’ll see each other here.</p><Link href="/dashboard/matches">Open My Tables →</Link></section>}
     <div className="dash-grid">{connections.map(c=><article className="dash-card" key={c.id}>
       <h2>{c.display_name}</h2><p>{c.department} · Year {c.academic_year}</p>
+      <Link className="primary" href={`/dashboard/chats/${c.student_id}`}>Chat with {c.display_name}</Link>
       <details className="mt-4"><summary>Invite to another table</summary><form className="form-stack" action={inviteAgain}>
         <input type="hidden" name="id" value={c.id}/><label className="field">Date and time (IST)<input type="datetime-local" name="start" required/></label>
         <p>Same table category and duration. Your connection can accept or decline in My Tables.</p><button className="primary">Send invitation</button>

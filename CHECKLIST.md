@@ -1,4 +1,6 @@
 # Progress
+
+> v0.8: Supabase removed. The app now uses local auth and a local JSON database (see README). Phase notes below are historical.
 - [x] Phase 1: package manifest, TypeScript, Tailwind, ESLint, environment template, root layout, initial landing page, Supabase server client and session middleware.
 - [ ] Phase 1 validation: install, lint, typecheck, build.
 - [ ] Phase 2: foundation migration authored; remaining schema, matching functions, storage policies, seed data and database tests pending.

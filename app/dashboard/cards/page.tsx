@@ -1,13 +1,14 @@
 import { requireStudent } from '@/lib/auth';
+import { read } from '@/lib/store/db';
 import { CardDeck } from './deck';
 
 export default async function Cards() {
-  const { db, user } = await requireStudent();
-  const [cards, favourites] = await Promise.all([
-    db.from('conversation_cards').select('id,question,category').eq('active',true).order('category').order('question'),
-    db.from('favourite_cards').select('card_id').eq('user_id',user.id)
-  ]);
-  if (cards.error || favourites.error) throw new Error('Unable to load conversation cards');
+  const { profile } = await requireStudent();
+  const { cards, saved } = read(d => ({
+    cards: d.conversation_cards.filter(c => c.active).map(({id, question, category}) => ({id, question, category}))
+      .sort((a, b) => a.category.localeCompare(b.category) || a.question.localeCompare(b.question)),
+    saved: d.favourite_cards.filter(f => f.user_id === profile.id).map(f => f.card_id)
+  }));
   return <><header className="dash-heading"><h1>Conversation cards.</h1></header>
-    <CardDeck cards={cards.data} saved={favourites.data.map(row=>row.card_id)}/></>;
+    <CardDeck cards={cards} saved={saved}/></>;
 }

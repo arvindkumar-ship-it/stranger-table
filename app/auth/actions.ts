@@ -1,13 +1,75 @@
 'use server';
 import {redirect} from 'next/navigation';
-import {supabase} from '@/lib/supabase/server';
-import {registration,email,password} from '@/lib/validation';
 import {z} from 'zod';
-const fail=(path:string,message:string):never=>redirect(`${path}?error=${encodeURIComponent(message)}`);
-function site(){return new URL(process.env.NEXT_PUBLIC_SITE_URL!).origin;}
-export async function register(form:FormData){const parsed=registration.safeParse(Object.fromEntries(form));if(!parsed.success)return fail('/register',parsed.error.issues[0].message);const v=parsed.data;const db=await supabase();const {error}=await db.auth.signUp({email:v.email,password:v.password,options:{emailRedirectTo:site()+'/auth/callback',data:{name:v.name,department:v.department,year:v.year,adult:true,terms:true}}});if(error)return fail('/register','Registration failed. Try again or contact support.');redirect('/login?notice=Check+your+email+to+verify+your+account');}
-export async function login(form:FormData){const parsed=z.object({email,password:z.string().min(1).max(72)}).safeParse(Object.fromEntries(form));if(!parsed.success)return fail('/login','Enter a valid email and password');const db=await supabase();const {error}=await db.auth.signInWithPassword(parsed.data);if(error)return fail('/login','Login failed. Verify your email and check your credentials.');redirect('/dashboard');}
+import {registration, email, password} from '@/lib/validation';
+import {read, tx} from '@/lib/store/db';
+import {AppError, createAccount, endSession, normalEmail, setPassword, startSession} from '@/lib/store/core';
+import {hashPassword, hashToken, newSessionToken, verifyPassword} from '@/lib/store/passwords';
+import {clearSessionCookie, requireUser, sessionToken, setSessionCookie} from '@/lib/auth';
 
-export async function logout(){const db=await supabase();const {error}=await db.auth.signOut();if(error)throw new Error('Unable to sign out');redirect('/login');}
-export async function forgot(form:FormData){const parsed=email.safeParse(form.get('email'));if(!parsed.success)return fail('/forgot-password','Enter a valid email');const db=await supabase();await db.auth.resetPasswordForEmail(parsed.data,{redirectTo:site()+'/auth/callback?next=/reset-password'});redirect('/forgot-password?notice=If+the+account+exists,+a+reset+link+has+been+requested');}
-export async function reset(form:FormData){const parsed=z.object({password,confirm:password}).refine(v=>v.password===v.confirm).safeParse(Object.fromEntries(form));if(!parsed.success)return fail('/reset-password','Passwords must match and contain at least 8 characters');const db=await supabase();const {data:{user}}=await db.auth.getUser();if(!user)return fail('/login','Request a fresh password reset link');const {error}=await db.auth.updateUser({password:parsed.data.password});if(error)return fail('/reset-password','Unable to change password. Request a new link.');await db.auth.signOut();redirect('/login?notice=Password+updated.+Please+sign+in');}
+const fail = (path: string, message: string): never => redirect(`${path}?error=${encodeURIComponent(message)}`);
+
+// Simple in-memory brute-force guard: 10 failed logins per email per 15 minutes.
+const attempts = globalThis as unknown as {__strangerTableLogins?: Map<string, number[]>};
+function tooManyAttempts(key: string) {
+  const map = attempts.__strangerTableLogins ??= new Map<string, number[]>();
+  const recent = (map.get(key) ?? []).filter(t => t > Date.now() - 15 * 60_000);
+  map.set(key, recent);
+  return recent.length >= 10;
+}
+function recordFailure(key: string) { attempts.__strangerTableLogins?.get(key)?.push(Date.now()); }
+
+async function signIn(userId: string) {
+  const token = newSessionToken();
+  tx(d => startSession(d, userId, hashToken(token)));
+  await setSessionCookie(token);
+}
+
+export async function register(form: FormData) {
+  const parsed = registration.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return fail('/register', parsed.error.issues[0].message);
+  const v = parsed.data;
+  const password_hash = await hashPassword(v.password);
+  let userId: string | null = null;
+  let error = '';
+  try {
+    userId = tx(d => createAccount(d, {email: v.email, password_hash, name: v.name, department: v.department, year: v.year}));
+  } catch (e) {
+    error = e instanceof AppError && e.code === 'exists' ? 'An account with this email already exists. Sign in instead.' : 'Registration failed. Try again.';
+  }
+  if (!userId) return fail('/register', error);
+  await signIn(userId);
+  redirect('/onboarding');
+}
+
+export async function login(form: FormData) {
+  const parsed = z.object({email, password: z.string().min(1).max(72)}).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return fail('/login', 'Enter a valid email and password');
+  const key = normalEmail(parsed.data.email);
+  if (tooManyAttempts(key)) return fail('/login', 'Too many attempts. Wait 15 minutes and try again.');
+  const user = read(d => d.users.find(u => u.email === key));
+  const ok = await verifyPassword(parsed.data.password, user?.password_hash);
+  if (!ok || !user) { recordFailure(key); return fail('/login', 'Incorrect email or password.'); }
+  await signIn(user.id);
+  redirect('/dashboard');
+}
+
+export async function logout() {
+  const token = await sessionToken();
+  if (token) tx(d => endSession(d, hashToken(token)));
+  await clearSessionCookie();
+  redirect('/login');
+}
+
+/** Change password while signed in (requires the current password). */
+export async function reset(form: FormData) {
+  const {user} = await requireUser();
+  const parsed = z.object({current: z.string().min(1).max(72), password, confirm: password}).refine(v => v.password === v.confirm).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return fail('/reset-password', 'Passwords must match and contain at least 8 characters');
+  const stored = read(d => d.users.find(u => u.id === user.id)?.password_hash);
+  if (!await verifyPassword(parsed.data.current, stored)) return fail('/reset-password', 'Your current password is incorrect');
+  const password_hash = await hashPassword(parsed.data.password);
+  const token = await sessionToken();
+  tx(d => setPassword(d, user.id, password_hash, token ? hashToken(token) : undefined));
+  redirect('/dashboard/settings?notice=' + encodeURIComponent('Password updated. Other devices were signed out.'));
+}

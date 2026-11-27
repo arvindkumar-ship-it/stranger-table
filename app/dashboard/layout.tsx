@@ -1,2 +1,10 @@
-import {requireStudent} from '@/lib/auth';import {DashboardNav} from '@/components/dashboard-nav';import {redirect} from 'next/navigation';
-export default async function Layout({children}:{children:React.ReactNode}){const {profile,db,user}=await requireStudent();if(profile.role==='admin')redirect('/admin');const unread=await db.from('notifications').select('id',{count:'exact',head:true}).eq('user_id',user.id).is('read_at',null);if(unread.error)throw new Error('Unable to load unread count');return <div className="dash-layout"><DashboardNav unread={unread.count??0}/><main className="dash-main">{children}</main></div>}
+import {requireStudent, runJobsIfDue} from '@/lib/auth';
+import {DashboardNav} from '@/components/dashboard-nav';
+import {read} from '@/lib/store/db';
+import {unreadChats, unreadNotifications} from '@/lib/store/core';
+export default async function Layout({children}: {children: React.ReactNode}) {
+  const {profile} = await requireStudent();
+  runJobsIfDue();
+  const [unread, chats] = read(d => [unreadNotifications(d, profile.id), unreadChats(d, profile.id)]);
+  return <div className="dash-layout"><DashboardNav unread={unread} chats={chats}/><main className="dash-main">{children}</main></div>;
+}

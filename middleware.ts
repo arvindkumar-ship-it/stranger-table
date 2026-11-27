@@ -1,4 +1,13 @@
-import {createServerClient} from '@supabase/ssr';
-import {NextResponse,type NextRequest} from 'next/server';
-export async function middleware(request:NextRequest){let response=NextResponse.next({request});const client=createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!,process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,{cookies:{getAll:()=>request.cookies.getAll(),setAll(values){values.forEach(({name,value})=>request.cookies.set(name,value));response=NextResponse.next({request});values.forEach(({name,value,options})=>response.cookies.set(name,value,options));}}});const {data:{user}}=await client.auth.getUser();if(!user?.email_confirmed_at&&/^\/(dashboard|admin|onboarding)(\/|$)/.test(request.nextUrl.pathname)){const target=request.nextUrl.clone();target.pathname='/login';target.search='';const result=NextResponse.redirect(target);response.cookies.getAll().forEach(c=>result.cookies.set(c));return result;}return response;}
-export const config={matcher:['/dashboard/:path*','/admin/:path*','/onboarding','/login','/reset-password','/auth/:path*']};
+import {NextResponse, type NextRequest} from 'next/server';
+// Edge middleware cannot read the local database, so it only checks that a session
+// cookie exists. Every protected page re-validates the session on the server (lib/auth.ts).
+export function middleware(request: NextRequest) {
+  if (!request.cookies.get('st_session')?.value) {
+    const target = request.nextUrl.clone();
+    target.pathname = '/login';
+    target.search = '';
+    return NextResponse.redirect(target);
+  }
+  return NextResponse.next();
+}
+export const config = {matcher: ['/dashboard/:path*', '/admin/:path*', '/onboarding', '/reset-password']};

@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { requireStudent } from '@/lib/auth';
 import type { Match } from '@/lib/matches';
 import { saveFeedback, voteConnection } from '@/app/dashboard/connections/actions';
+import { read } from '@/lib/store/db';
+import { myFeedback, myVote } from '@/lib/store/core';
 
 function Choice({name, label}: {name: string; label: string}) {
   return <label className="field">{label}
@@ -14,10 +16,9 @@ function Choice({name, label}: {name: string; label: string}) {
 
 export async function MeetupFollowup({match}: {match: Match}) {
   if (!['confirmed', 'completed', 'no_show'].includes(match.status) || Date.parse(match.ends_at) > Date.now()) return null;
-  const {db, user} = await requireStudent();
+  const {profile} = await requireStudent();
   if (match.status === 'completed' && match.profile) {
-    const vote = await db.from('connection_votes').select('match_id').eq('match_id', match.id).eq('user_id', user.id).maybeSingle();
-    if (vote.error) throw new Error('Unable to load your connection choice');
+    const vote = {data: read(d => myVote(d, profile.id, match.id))};
     return <section className="dash-card mt-4"><h2>The second table</h2>
       {vote.data ? <p>Your private choice is saved.</p> : <form action={voteConnection} className="form-stack">
         <input type="hidden" name="id" value={match.id}/>
@@ -29,8 +30,7 @@ export async function MeetupFollowup({match}: {match: Match}) {
     </section>;
   }
   if (match.status !== 'confirmed') return null;
-  const response = await db.from('meetup_feedback').select('id').eq('match_id',match.id).eq('user_id',user.id).maybeSingle();
-  if (response.error) throw new Error('Unable to load attendance');
+  const response = {data: read(d => myFeedback(d, profile.id, match.id))};
   return <section className="dash-card mt-4"><h2>How did your table go?</h2>
     {response.data ? <p>Your response is saved. Both students must confirm attendance for this table to count as completed.</p> :
       <><details className="mt-4"><summary>Yes, we met</summary><form action={saveFeedback} className="form-stack">

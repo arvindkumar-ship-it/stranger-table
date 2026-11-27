@@ -1,19 +1,18 @@
 import Link from 'next/link';
 import {requireAdmin} from '@/lib/auth';
 import {dateLabel} from '@/lib/matches';
+import {read} from '@/lib/store/db';
 
 export default async function Page({searchParams}:{searchParams:Promise<{before?:string}>}) {
   const {before} = await searchParams;
-  const {db} = await requireAdmin();
-  let query = db.from('portal_activity').select('id,occurred_at,actor_id,subject_id,event,state')
-    .order('id',{ascending:false}).limit(51);
-  if (before && /^\d{1,18}$/.test(before)) query = query.lt('id',before);
-  const {data,error} = await query;
-  if (error) throw new Error('Unable to load the campus activity log');
-  const events = (data ?? []).slice(0,50);
-  const ids = [...new Set(events.flatMap(row => [row.actor_id,row.subject_id]).filter(Boolean))];
-  const profiles = ids.length ? await db.from('profiles').select('id,display_name').in('id',ids) : null;
-  const names = new Map(profiles?.data?.map(p => [p.id,p.display_name] as const));
+  await requireAdmin();
+  const limit = before && /^\d{1,18}$/.test(before) ? Number(before) : Infinity;
+  const {data, names} = read(d => {
+    const rows = d.portal_activity.filter(r => r.id < limit).sort((a, b) => b.id - a.id).slice(0, 51);
+    const ids = new Set(rows.flatMap(r => [r.actor_id, r.subject_id]));
+    return {data: rows, names: new Map<string | null, string>(d.profiles.filter(p => ids.has(p.id)).map(p => [p.id, p.display_name]))};
+  });
+  const events = data.slice(0,50);
   return <main className="dash-main">
     <header className="dash-heading">
       <Link href="/admin">← Administration</Link><h1>Activity log</h1>
